@@ -66,4 +66,8 @@ router.post('/loans/:id/repay', authMiddleware_1.authenticate, storeController_1
 router.get('/loans/food-credit', authMiddleware_1.authenticate, storeController_1.getFoodCredit);
 // Reward Gas
 router.get('/reward-gas/balance', authMiddleware_1.authenticate, storeController_1.getRewardGasBalance);
+// Consumer Cart Sync (Web + Mobile App)
+router.get('/cart', authMiddleware_1.authenticate, storeController_1.getCart);
+router.put('/cart', authMiddleware_1.authenticate, storeController_1.upsertCartItem);
+router.delete('/cart', authMiddleware_1.authenticate, storeController_1.clearCart);
 exports.default = router;
