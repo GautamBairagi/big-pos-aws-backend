@@ -574,6 +574,17 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
       // Don't fail the response if email fails
     }
 
+    // Clear synced consumer cart after successful order (non-blocking)
+    try {
+      if (result?.consumerId) {
+        await prisma.consumerCartItem.deleteMany({
+          where: { consumerId: result.consumerId }
+        });
+      }
+    } catch (cartClearErr) {
+      console.error('Non-fatal cart clear error after order:', cartClearErr);
+    }
+
     res.json({ success: true, order: result, message: 'Order created successfully' });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -1776,6 +1787,148 @@ export const getRewardGasBalance = async (req: AuthRequest, res: Response) => {
     });
   } catch (error: any) {
     console.error('Get Reward Gas Balance Error:', error);
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// ============================================================
+// CONSUMER CROSS-PLATFORM CART SYNC (Web + Mobile App)
+// ============================================================
+
+async function getConsumerProfileId(userId?: number): Promise<number | null> {
+  if (!userId) return null;
+  const profile = await prisma.consumerProfile.findUnique({
+    where: { userId },
+    select: { id: true }
+  });
+  return profile?.id ?? null;
+}
+
+export const getCart = async (req: AuthRequest, res: Response) => {
+  try {
+    const consumerId = await getConsumerProfileId(req.user?.id);
+    if (!consumerId) {
+      return res.status(403).json({ error: 'Consumer profile not found' });
+    }
+
+    const cartRows = await prisma.consumerCartItem.findMany({
+      where: { consumerId },
+      orderBy: { createdAt: 'asc' }
+    });
+
+    if (cartRows.length === 0) {
+      return res.json({ success: true, retailerId: null, items: [] });
+    }
+
+    const productIds = cartRows.map((row) => row.productId);
+    const products = await prisma.product.findMany({
+      where: { id: { in: productIds } },
+      select: { id: true, name: true, price: true, image: true, stock: true, retailerId: true }
+    });
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
+    const items = cartRows
+      .map((row) => {
+        const prod = productMap.get(row.productId);
+        if (!prod) return null;
+        return {
+          id: String(prod.id),
+          productId: String(prod.id),
+          retailerId: row.retailerId,
+          name: prod.name,
+          price: prod.price,
+          quantity: row.quantity,
+          image: prod.image || undefined,
+          stock: prod.stock
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    const retailerId = items.length > 0 ? items[0].retailerId : null;
+    res.json({ success: true, retailerId, items });
+  } catch (error: any) {
+    console.error('Get Cart Error:', error);
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const upsertCartItem = async (req: AuthRequest, res: Response) => {
+  try {
+    const consumerId = await getConsumerProfileId(req.user?.id);
+    if (!consumerId) {
+      return res.status(403).json({ error: 'Consumer profile not found' });
+    }
+
+    const productId = Number(req.body.productId);
+    const retailerId = Number(req.body.retailerId);
+    const quantity = Number(req.body.quantity);
+
+    if (!Number.isFinite(productId) || productId <= 0 || !Number.isFinite(quantity)) {
+      return res.status(400).json({ error: 'Invalid productId or quantity' });
+    }
+
+    if (quantity <= 0) {
+      await prisma.consumerCartItem.deleteMany({
+        where: { consumerId, productId }
+      });
+      return res.json({ success: true, removed: true });
+    }
+
+    const product = await prisma.product.findUnique({
+      where: { id: productId },
+      select: { id: true, retailerId: true }
+    });
+    if (!product) {
+      return res.status(404).json({ error: 'Product not found' });
+    }
+
+    const effectiveRetailerId = Number.isFinite(retailerId) && retailerId > 0 ? retailerId : product.retailerId;
+
+    // Keep cart scoped to one retailer at a time (matching store rules)
+    await prisma.consumerCartItem.deleteMany({
+      where: {
+        consumerId,
+        retailerId: { not: effectiveRetailerId }
+      }
+    });
+
+    const saved = await prisma.consumerCartItem.upsert({
+      where: {
+        consumerId_productId: { consumerId, productId }
+      },
+      update: {
+        quantity: Math.floor(quantity),
+        retailerId: effectiveRetailerId
+      },
+      create: {
+        consumerId,
+        retailerId: effectiveRetailerId,
+        productId,
+        quantity: Math.floor(quantity)
+      }
+    });
+
+    res.json({ success: true, item: saved });
+  } catch (error: any) {
+    console.error('Upsert Cart Item Error:', error);
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const clearCart = async (req: AuthRequest, res: Response) => {
+  try {
+    const consumerId = await getConsumerProfileId(req.user?.id);
+    if (!consumerId) {
+      return res.status(403).json({ error: 'Consumer profile not found' });
+    }
+
+    await prisma.consumerCartItem.deleteMany({
+      where: { consumerId }
+    });
+
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Clear Cart Error:', error);
     res.status(500).json({ error: error.message });
   }
 };

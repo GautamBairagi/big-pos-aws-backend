@@ -17,7 +17,10 @@ import {
   createOrder,
   getActiveLoanLedger,
   getCreditTransactions,
-  getRewardGasBalance
+  getRewardGasBalance,
+  getCart,
+  upsertCartItem,
+  clearCart
 } from '../controllers/storeController';
 import {
   getCustomerProfile,
@@ -127,5 +130,10 @@ router.get('/loans/food-credit', authenticate, getFoodCredit);
 
 // Reward Gas
 router.get('/reward-gas/balance', authenticate, getRewardGasBalance);
+
+// Consumer Cart Sync (Web + Mobile App)
+router.get('/cart', authenticate, getCart);
+router.put('/cart', authenticate, upsertCartItem);
+router.delete('/cart', authenticate, clearCart);
 
 export default router;

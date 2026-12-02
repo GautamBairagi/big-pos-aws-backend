@@ -1197,3 +1197,17 @@ model UssdSession {
   @@map("ussdsession")
 }
 
+model ConsumerCartItem {
+  id         Int      @id @default(autoincrement())
+  consumerId Int
+  retailerId Int
+  productId  Int
+  quantity   Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([consumerId, productId])
+  @@index([consumerId])
+  @@map("consumercartitem")
+}
+
