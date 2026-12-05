@@ -260,7 +260,7 @@ const checkCardBalance = (req, res) => __awaiter(void 0, void 0, void 0, functio
             return res.status(400).json({ success: false, error: 'NFC Card is not active' });
         }
         if (pin && card.pin !== pin) {
-            return res.status(401).json({ success: false, error: 'Invalid Card PIN' });
+            return res.status(400).json({ success: false, error: 'Invalid Card PIN' });
         }
         if (!card.consumerId) {
             return res.status(400).json({ success: false, error: 'Card is not linked to any customer' });

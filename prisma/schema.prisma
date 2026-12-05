@@ -1211,3 +1211,31 @@ model ConsumerCartItem {
   @@map("consumercartitem")
 }
 
+model SiteContentSection {
+  id            Int      @id @default(autoincrement())
+  sectionKey    String   @unique
+  title         String
+  contentJson   String   @db.LongText
+  status        String   @default("published")
+  updatedById   Int?
+  updatedByName String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("sitecontentsection")
+}
+
+model SiteContentAuditLog {
+  id           Int      @id @default(autoincrement())
+  sectionKey   String
+  action       String
+  previousJson String?  @db.LongText
+  newJson      String   @db.LongText
+  adminId      Int?
+  adminName    String?
+  createdAt    DateTime @default(now())
+
+  @@index([sectionKey])
+  @@map("sitecontentauditlog")
+}
+

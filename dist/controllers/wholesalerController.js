@@ -573,7 +573,7 @@ const createProduct = (req, res) => __awaiter(void 0, void 0, void 0, function* 
 exports.createProduct = createProduct;
 // Update product (general info)
 const updateProduct = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
-    var _a;
+    var _a, _b;
     try {
         const { id } = req.params;
         const { name, category, sku, unit, low_stock_threshold, invoice_number, barcode, description, image, baseUnit, purchaseUnit, conversionFactor, costPerPurchaseUnit, supplierCost, taxType, wholesale_price } = req.body;
@@ -596,12 +596,13 @@ const updateProduct = (req, res) => __awaiter(void 0, void 0, void 0, function* 
             imageUrl = yield (0, s3_1.uploadImage)(image);
             console.log('✅ New image uploaded:', imageUrl);
         }
-        // Validate barcode uniqueness
-        if (barcode) {
+        // Validate barcode uniqueness only if the barcode is changed
+        if (barcode && barcode.trim() !== ((_b = currentProduct.barcode) === null || _b === void 0 ? void 0 : _b.trim())) {
             const duplicateBarcode = yield prisma_1.default.product.findFirst({
                 where: {
                     barcode: barcode.trim(),
-                    id: { not: Number(id) }
+                    id: { not: Number(id) },
+                    wholesalerId: wholesalerProfile.id
                 }
             });
             if (duplicateBarcode) {

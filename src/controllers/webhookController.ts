@@ -29,34 +29,70 @@ export const handlePalmKashWebhook = async (req: Request, res: Response) => {
 
     if (!isSuccess) {
        console.log(`ℹ️ [Webhook] Transaction ${activeReference} is not successful (Status: ${status}).`);
-       if (activeReference && (activeReference.startsWith('ORD-') || activeReference.startsWith('POS-'))) {
-          const sale = await prisma.sale.findFirst({
-              where: { meterId: activeReference }
-          });
-          if (sale && sale.status === 'pending_payment') {
-              console.log(`[Webhook] Cancelling sale ${sale.id} due to failed/cancelled payment.`);
-              await prisma.sale.update({
-                  where: { id: sale.id },
-                  data: {
-                      status: 'cancelled',
-                      cancellationReason: `Payment failed/cancelled via Mobile Money (Status: ${status})`
-                  }
+       const isStillPending = ['pending', 'processing', 'initiated'].includes(normalizedStatus);
+       if (!isStillPending) {
+         if (activeReference && (activeReference.startsWith('ORD-') || activeReference.startsWith('POS-'))) {
+            const sale = await prisma.sale.findFirst({
+                where: { meterId: activeReference }
+            });
+            if (sale && sale.status === 'pending_payment') {
+                console.log(`[Webhook] Marking sale ${sale.id} as failed due to failed payment.`);
+                await prisma.sale.update({
+                    where: { id: sale.id },
+                    data: {
+                        status: 'failed',
+                        cancellationReason: `Payment failed via Mobile Money (Status: ${status})`
+                    }
+                });
+            }
+         } else if (activeReference && activeReference.startsWith('WHL-')) {
+             const order = await prisma.order.findFirst({
+                 where: { notes: activeReference }
+             });
+             if (order && order.status === 'pending_payment') {
+                 console.log(`[Webhook] Marking wholesale order ${order.id} as failed due to failed payment.`);
+                 await prisma.order.update({
+                     where: { id: order.id },
+                     data: {
+                         status: 'failed'
+                     }
+                 });
+             }
+          } else if (activeReference && activeReference.startsWith('GASRCH-')) {
+              const txRecord = await prisma.gasRechargeTransaction.findFirst({
+                  where: { apiReference: activeReference }
               });
+              if (txRecord && (txRecord.status === 'PENDING_PAYMENT' || txRecord.status === 'PENDING')) {
+                  console.log(`[Webhook] Marking gas recharge ${txRecord.id} (${activeReference}) as FAILED (Status: ${status}).`);
+                  await prisma.gasRechargeTransaction.update({
+                      where: { id: txRecord.id },
+                      data: {
+                          status: 'FAILED',
+                          errorMessage: `Payment failed/cancelled via Mobile Money (Status: ${status})`
+                      }
+                  });
+              }
+          } else if (
+            activeReference &&
+            (activeReference.startsWith('TOPUP-') ||
+              activeReference.startsWith('RTOP-') ||
+              activeReference.startsWith('TEST-') ||
+              activeReference.startsWith('REPAY-') ||
+              activeReference.startsWith('RREPAY-') ||
+              activeReference.startsWith('RLREPAY-'))
+          ) {
+              const walletTx = await prisma.walletTransaction.findFirst({
+                  where: { reference: activeReference, status: 'pending' }
+              });
+              if (walletTx) {
+                  console.log(`[Webhook] Marking wallet transaction ${walletTx.id} (${activeReference}) as failed (Status: ${status}).`);
+                  await prisma.walletTransaction.update({
+                      where: { id: walletTx.id },
+                      data: { status: 'failed' }
+                  });
+              }
           }
-       } else if (activeReference && activeReference.startsWith('WHL-')) {
-           const order = await prisma.order.findFirst({
-               where: { notes: activeReference }
-           });
-           if (order && order.status === 'pending_payment') {
-               console.log(`[Webhook] Cancelling wholesale order ${order.id} due to failed/cancelled payment.`);
-               await prisma.order.update({
-                   where: { id: order.id },
-                   data: {
-                       status: 'cancelled'
-                   }
-               });
-           }
-        }
+       }
        return res.json({ success: true, message: 'Status recognized' });
     }
 

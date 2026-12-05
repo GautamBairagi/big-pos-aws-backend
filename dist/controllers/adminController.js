@@ -4523,7 +4523,7 @@ const sendManualEmail = (req, res) => __awaiter(void 0, void 0, void 0, function
         const users = yield prisma_1.default.user.findMany({
             where: { email: { in: targetRecipients } }
         });
-        const userMap = new Map(users.map(u => { var _a; return [(_a = u.email) === null || _a === void 0 ? void 0 : _a.toLowerCase(), u]; }));
+        const userMap = new Map(users.map(u => { var _a; return [((_a = u.email) === null || _a === void 0 ? void 0 : _a.toLowerCase()) || '', u]; }));
         // Add each to queue (Requirement 4.2.10)
         const jobs = targetRecipients.map(email => {
             const u = userMap.get(email.toLowerCase());

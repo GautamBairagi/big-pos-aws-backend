@@ -45,7 +45,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getRewardGasBalance = exports.getFoodCredit = exports.getCreditTransactions = exports.getActiveLoanLedger = exports.repayLoan = exports.applyForLoan = exports.checkLoanEligibility = exports.getLoanProducts = exports.getLoans = exports.getRewardsBalance = exports.getWalletBalance = exports.confirmDelivery = exports.cancelOrder = exports.getMyOrders = exports.getProducts = exports.getCategories = exports.getRetailers = exports.createOrder = void 0;
+exports.clearCart = exports.upsertCartItem = exports.getCart = exports.getRewardGasBalance = exports.getFoodCredit = exports.getCreditTransactions = exports.getActiveLoanLedger = exports.repayLoan = exports.applyForLoan = exports.checkLoanEligibility = exports.getLoanProducts = exports.getLoans = exports.getRewardsBalance = exports.getWalletBalance = exports.confirmDelivery = exports.cancelOrder = exports.getMyOrders = exports.getProducts = exports.getCategories = exports.getRetailers = exports.createOrder = void 0;
 const prisma_1 = __importDefault(require("../utils/prisma"));
 const email_queue_1 = require("../queues/email.queue");
 const template_service_1 = require("../services/template.service");
@@ -559,6 +559,17 @@ const createOrder = (req, res) => __awaiter(void 0, void 0, void 0, function* ()
         catch (triggerError) {
             console.error('Error in post-order triggers:', triggerError);
             // Don't fail the response if email fails
+        }
+        // Clear synced consumer cart after successful order (non-blocking)
+        try {
+            if (result === null || result === void 0 ? void 0 : result.consumerId) {
+                yield prisma_1.default.consumerCartItem.deleteMany({
+                    where: { consumerId: result.consumerId }
+                });
+            }
+        }
+        catch (cartClearErr) {
+            console.error('Non-fatal cart clear error after order:', cartClearErr);
         }
         res.json({ success: true, order: result, message: 'Order created successfully' });
     }
@@ -1675,3 +1686,139 @@ const getRewardGasBalance = (req, res) => __awaiter(void 0, void 0, void 0, func
     }
 });
 exports.getRewardGasBalance = getRewardGasBalance;
+// ============================================================
+// CONSUMER CROSS-PLATFORM CART SYNC (Web + Mobile App)
+// ============================================================
+function getConsumerProfileId(userId) {
+    return __awaiter(this, void 0, void 0, function* () {
+        var _a;
+        if (!userId)
+            return null;
+        const profile = yield prisma_1.default.consumerProfile.findUnique({
+            where: { userId },
+            select: { id: true }
+        });
+        return (_a = profile === null || profile === void 0 ? void 0 : profile.id) !== null && _a !== void 0 ? _a : null;
+    });
+}
+const getCart = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a;
+    try {
+        const consumerId = yield getConsumerProfileId((_a = req.user) === null || _a === void 0 ? void 0 : _a.id);
+        if (!consumerId) {
+            return res.status(403).json({ error: 'Consumer profile not found' });
+        }
+        const cartRows = yield prisma_1.default.consumerCartItem.findMany({
+            where: { consumerId },
+            orderBy: { createdAt: 'asc' }
+        });
+        if (cartRows.length === 0) {
+            return res.json({ success: true, retailerId: null, items: [] });
+        }
+        const productIds = cartRows.map((row) => row.productId);
+        const products = yield prisma_1.default.product.findMany({
+            where: { id: { in: productIds } },
+            select: { id: true, name: true, price: true, image: true, stock: true, retailerId: true }
+        });
+        const productMap = new Map(products.map((p) => [p.id, p]));
+        const items = cartRows
+            .map((row) => {
+            const prod = productMap.get(row.productId);
+            if (!prod)
+                return null;
+            return {
+                id: String(prod.id),
+                productId: String(prod.id),
+                retailerId: row.retailerId,
+                name: prod.name,
+                price: prod.price,
+                quantity: row.quantity,
+                image: prod.image || undefined,
+                stock: prod.stock
+            };
+        })
+            .filter((item) => item !== null);
+        const retailerId = items.length > 0 ? items[0].retailerId : null;
+        res.json({ success: true, retailerId, items });
+    }
+    catch (error) {
+        console.error('Get Cart Error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+exports.getCart = getCart;
+const upsertCartItem = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a;
+    try {
+        const consumerId = yield getConsumerProfileId((_a = req.user) === null || _a === void 0 ? void 0 : _a.id);
+        if (!consumerId) {
+            return res.status(403).json({ error: 'Consumer profile not found' });
+        }
+        const productId = Number(req.body.productId);
+        const retailerId = Number(req.body.retailerId);
+        const quantity = Number(req.body.quantity);
+        if (!Number.isFinite(productId) || productId <= 0 || !Number.isFinite(quantity)) {
+            return res.status(400).json({ error: 'Invalid productId or quantity' });
+        }
+        if (quantity <= 0) {
+            yield prisma_1.default.consumerCartItem.deleteMany({
+                where: { consumerId, productId }
+            });
+            return res.json({ success: true, removed: true });
+        }
+        const product = yield prisma_1.default.product.findUnique({
+            where: { id: productId },
+            select: { id: true, retailerId: true }
+        });
+        if (!product) {
+            return res.status(404).json({ error: 'Product not found' });
+        }
+        const effectiveRetailerId = Number.isFinite(retailerId) && retailerId > 0 ? retailerId : product.retailerId;
+        // Keep cart scoped to one retailer at a time (matching store rules)
+        yield prisma_1.default.consumerCartItem.deleteMany({
+            where: {
+                consumerId,
+                retailerId: { not: effectiveRetailerId }
+            }
+        });
+        const saved = yield prisma_1.default.consumerCartItem.upsert({
+            where: {
+                consumerId_productId: { consumerId, productId }
+            },
+            update: {
+                quantity: Math.floor(quantity),
+                retailerId: effectiveRetailerId
+            },
+            create: {
+                consumerId,
+                retailerId: effectiveRetailerId,
+                productId,
+                quantity: Math.floor(quantity)
+            }
+        });
+        res.json({ success: true, item: saved });
+    }
+    catch (error) {
+        console.error('Upsert Cart Item Error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+exports.upsertCartItem = upsertCartItem;
+const clearCart = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a;
+    try {
+        const consumerId = yield getConsumerProfileId((_a = req.user) === null || _a === void 0 ? void 0 : _a.id);
+        if (!consumerId) {
+            return res.status(403).json({ error: 'Consumer profile not found' });
+        }
+        yield prisma_1.default.consumerCartItem.deleteMany({
+            where: { consumerId }
+        });
+        res.json({ success: true });
+    }
+    catch (error) {
+        console.error('Clear Cart Error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+exports.clearCart = clearCart;
