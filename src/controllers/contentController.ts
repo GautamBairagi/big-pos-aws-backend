@@ -252,6 +252,7 @@ const ALLOWED_SECTION_KEYS = [
   'services',
   'projects',
   'partners',
+  'cta',
   'contact',
 ] as const;
 
@@ -297,12 +298,16 @@ async function sanitizeAndUploadImages(input: any): Promise<any> {
 export const getPublicSiteContent = async (req: Request, res: Response) => {
   try {
     const rows = await prisma.siteContentSection.findMany({
-      where: { status: 'published' },
       orderBy: { id: 'asc' },
     });
 
     const sections: Record<string, any> = {};
+    const hiddenSections: string[] = [];
     for (const row of rows) {
+      if (row.status !== 'published') {
+        hiddenSections.push(row.sectionKey);
+        continue;
+      }
       try {
         sections[row.sectionKey] = {
           title: row.title,
@@ -314,7 +319,7 @@ export const getPublicSiteContent = async (req: Request, res: Response) => {
       }
     }
 
-    res.json({ success: true, sections });
+    res.json({ success: true, sections, hiddenSections });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }

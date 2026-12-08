@@ -2,6 +2,8 @@
 import { emailQueue } from './email.queue';
 import { ReportService } from '../services/report.service';
 import { TemplateService } from '../services/template.service';
+import { expirePendingGasRecharges } from '../controllers/gasMeterRechargeController';
+import prisma from '../utils/prisma';
 
 
 /**
@@ -9,6 +11,9 @@ import { TemplateService } from '../services/template.service';
  */
 export const initScheduler = async () => {
   console.log('⏰ [Scheduler] Initializing system scheduled jobs...');
+
+  // Clean up any pre-existing expired MoMo/pending gas recharges on server start
+  await expirePendingGasRecharges();
 
   // 1. Daily System Performance Report (Admin)
   await emailQueue.add('daily-performance-report', {}, {
@@ -41,8 +46,6 @@ export const initScheduler = async () => {
  * Logic to process scheduled tasks when they are triggered by the worker
  */
 export const processScheduledTask = async (jobName: string) => {
-  const prisma = new (await import('@prisma/client')).PrismaClient();
-
   if (jobName === 'daily-performance-report') {
     console.log('📊 [Scheduler] Generating Admin Daily Report...');
     const metrics = await ReportService.getDailyPerformanceMetrics();
@@ -92,6 +95,9 @@ export const processScheduledTask = async (jobName: string) => {
   if (jobName === 'pending-order-watcher') {
     console.log('⏳ [Scheduler] Checking for pending orders (>20 mins)...');
     const orders = await ReportService.getPendingOrdersOlderThan(20);
+
+    // Expire timed-out Mobile Money / stale PENDING gas meter recharges (>15 mins)
+    await expirePendingGasRecharges();
 
     // Automated Gas Recharge Retry Watcher (Requirement: Automatic delivery & retry)
     try {

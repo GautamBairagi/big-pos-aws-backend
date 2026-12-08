@@ -602,6 +602,38 @@ export const initiateGasMeterRecharge = async (req: AuthRequest, res: Response) 
     });
 };
 
+const PENDING_PAYMENT_TIMEOUT_MINUTES = 15;
+
+/**
+ * Marks abandoned/timed-out gas meter recharge transactions as FAILED.
+ * Covers both Mobile Money (PENDING_PAYMENT) and stale PENDING rows whose
+ * USSD/STK prompt expired without a completion webhook.
+ */
+export const expirePendingGasRecharges = async (
+    timeoutMinutes: number = PENDING_PAYMENT_TIMEOUT_MINUTES
+): Promise<number> => {
+    try {
+        const cutoff = new Date(Date.now() - timeoutMinutes * 60 * 1000);
+        const result = await prisma.gasRechargeTransaction.updateMany({
+            where: {
+                status: { in: ['PENDING_PAYMENT', 'PENDING'] },
+                createdAt: { lt: cutoff },
+            },
+            data: {
+                status: 'FAILED',
+                errorMessage: 'Payment timed out or was not completed',
+            },
+        });
+        if (result.count > 0) {
+            console.log(`[GasRecharge] Auto-expired ${result.count} stale pending transaction(s) older than ${timeoutMinutes}m.`);
+        }
+        return result.count;
+    } catch (error: any) {
+        console.error('[GasRecharge] Failed to expire stale pending transactions:', error.message);
+        return 0;
+    }
+};
+
 /**
  * GET /gas-recharge/history
  * 
@@ -610,6 +642,9 @@ export const initiateGasMeterRecharge = async (req: AuthRequest, res: Response) 
  */
 export const getGasMeterRechargeHistory = async (req: AuthRequest, res: Response) => {
     try {
+        // Flip any expired MoMo/stale pending recharges to FAILED before reading history
+        await expirePendingGasRecharges();
+
         const userId = req.user?.id;
         const { limit = 20, offset = 0, meterNumber } = req.query;
 
@@ -680,6 +715,8 @@ export const getGasMeterRechargeHistory = async (req: AuthRequest, res: Response
  */
 export const getGasMeterRechargeTransaction = async (req: AuthRequest, res: Response) => {
     try {
+        await expirePendingGasRecharges();
+
         const { id } = req.params;
 
         const tx = await prisma.gasRechargeTransaction.findUnique({

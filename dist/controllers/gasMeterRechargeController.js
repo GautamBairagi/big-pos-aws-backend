@@ -45,7 +45,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getGasMeterRechargeTransaction = exports.getGasMeterRechargeHistory = exports.initiateGasMeterRecharge = void 0;
+exports.getGasMeterRechargeTransaction = exports.getGasMeterRechargeHistory = exports.expirePendingGasRecharges = exports.initiateGasMeterRecharge = void 0;
 const prisma_1 = __importDefault(require("../utils/prisma"));
 const tokenMeter_service_1 = __importDefault(require("../services/tokenMeter.service"));
 const pipingMeter_service_1 = __importDefault(require("../services/pipingMeter.service"));
@@ -585,6 +585,36 @@ const initiateGasMeterRecharge = (req, res) => __awaiter(void 0, void 0, void 0,
     });
 });
 exports.initiateGasMeterRecharge = initiateGasMeterRecharge;
+const PENDING_PAYMENT_TIMEOUT_MINUTES = 15;
+/**
+ * Marks abandoned/timed-out gas meter recharge transactions as FAILED.
+ * Covers both Mobile Money (PENDING_PAYMENT) and stale PENDING rows whose
+ * USSD/STK prompt expired without a completion webhook.
+ */
+const expirePendingGasRecharges = (...args_1) => __awaiter(void 0, [...args_1], void 0, function* (timeoutMinutes = PENDING_PAYMENT_TIMEOUT_MINUTES) {
+    try {
+        const cutoff = new Date(Date.now() - timeoutMinutes * 60 * 1000);
+        const result = yield prisma_1.default.gasRechargeTransaction.updateMany({
+            where: {
+                status: { in: ['PENDING_PAYMENT', 'PENDING'] },
+                createdAt: { lt: cutoff },
+            },
+            data: {
+                status: 'FAILED',
+                errorMessage: 'Payment timed out or was not completed',
+            },
+        });
+        if (result.count > 0) {
+            console.log(`[GasRecharge] Auto-expired ${result.count} stale pending transaction(s) older than ${timeoutMinutes}m.`);
+        }
+        return result.count;
+    }
+    catch (error) {
+        console.error('[GasRecharge] Failed to expire stale pending transactions:', error.message);
+        return 0;
+    }
+});
+exports.expirePendingGasRecharges = expirePendingGasRecharges;
 /**
  * GET /gas-recharge/history
  *
@@ -594,6 +624,8 @@ exports.initiateGasMeterRecharge = initiateGasMeterRecharge;
 const getGasMeterRechargeHistory = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a;
     try {
+        // Flip any expired MoMo/stale pending recharges to FAILED before reading history
+        yield (0, exports.expirePendingGasRecharges)();
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
         const { limit = 20, offset = 0, meterNumber } = req.query;
         let whereClause = {};
@@ -658,6 +690,7 @@ exports.getGasMeterRechargeHistory = getGasMeterRechargeHistory;
  */
 const getGasMeterRechargeTransaction = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
+        yield (0, exports.expirePendingGasRecharges)();
         const { id } = req.params;
         const tx = yield prisma_1.default.gasRechargeTransaction.findUnique({
             where: { id: Number(id) },

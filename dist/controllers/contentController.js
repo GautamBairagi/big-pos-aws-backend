@@ -268,6 +268,7 @@ const ALLOWED_SECTION_KEYS = [
     'services',
     'projects',
     'partners',
+    'cta',
     'contact',
 ];
 const ALLOWED_STATUSES = ['published', 'draft', 'hidden'];
@@ -311,11 +312,15 @@ function sanitizeAndUploadImages(input) {
 const getPublicSiteContent = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const rows = yield prisma_1.default.siteContentSection.findMany({
-            where: { status: 'published' },
             orderBy: { id: 'asc' },
         });
         const sections = {};
+        const hiddenSections = [];
         for (const row of rows) {
+            if (row.status !== 'published') {
+                hiddenSections.push(row.sectionKey);
+                continue;
+            }
             try {
                 sections[row.sectionKey] = {
                     title: row.title,
@@ -327,7 +332,7 @@ const getPublicSiteContent = (req, res) => __awaiter(void 0, void 0, void 0, fun
                 // Ignore malformed JSON row
             }
         }
-        res.json({ success: true, sections });
+        res.json({ success: true, sections, hiddenSections });
     }
     catch (error) {
         res.status(500).json({ error: error.message });

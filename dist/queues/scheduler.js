@@ -41,16 +41,23 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
         step((generator = generator.apply(thisArg, _arguments || [])).next());
     });
 };
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.processScheduledTask = exports.initScheduler = void 0;
 const email_queue_1 = require("./email.queue");
 const report_service_1 = require("../services/report.service");
 const template_service_1 = require("../services/template.service");
+const gasMeterRechargeController_1 = require("../controllers/gasMeterRechargeController");
+const prisma_1 = __importDefault(require("../utils/prisma"));
 /**
  * Initializes all system-wide scheduled jobs
  */
 const initScheduler = () => __awaiter(void 0, void 0, void 0, function* () {
     console.log('⏰ [Scheduler] Initializing system scheduled jobs...');
+    // Clean up any pre-existing expired MoMo/pending gas recharges on server start
+    yield (0, gasMeterRechargeController_1.expirePendingGasRecharges)();
     // 1. Daily System Performance Report (Admin)
     yield email_queue_1.emailQueue.add('daily-performance-report', {}, {
         repeat: { pattern: '0 0 * * *' },
@@ -79,7 +86,6 @@ exports.initScheduler = initScheduler;
  */
 const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, function* () {
     var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l;
-    const prisma = new (yield Promise.resolve().then(() => __importStar(require('@prisma/client')))).PrismaClient();
     if (jobName === 'daily-performance-report') {
         console.log('📊 [Scheduler] Generating Admin Daily Report...');
         const metrics = yield report_service_1.ReportService.getDailyPerformanceMetrics();
@@ -92,7 +98,7 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
     }
     if (jobName === 'retailer-daily-reports') {
         console.log('🏪 [Scheduler] Processing Retailer Daily Reports...');
-        const retailers = yield prisma.retailerProfile.findMany({ include: { user: true } });
+        const retailers = yield prisma_1.default.retailerProfile.findMany({ include: { user: true } });
         for (const retailer of retailers) {
             if (!((_a = retailer.user) === null || _a === void 0 ? void 0 : _a.email))
                 continue;
@@ -104,7 +110,7 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
             });
         }
         console.log('🏪 [Scheduler] Processing Wholesaler Daily Reports...');
-        const wholesalers = yield prisma.wholesalerProfile.findMany({ include: { user: true } });
+        const wholesalers = yield prisma_1.default.wholesalerProfile.findMany({ include: { user: true } });
         for (const wholesaler of wholesalers) {
             if (!((_b = wholesaler.user) === null || _b === void 0 ? void 0 : _b.email))
                 continue;
@@ -119,11 +125,13 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
     if (jobName === 'pending-order-watcher') {
         console.log('⏳ [Scheduler] Checking for pending orders (>20 mins)...');
         const orders = yield report_service_1.ReportService.getPendingOrdersOlderThan(20);
+        // Expire timed-out Mobile Money / stale PENDING gas meter recharges (>15 mins)
+        yield (0, gasMeterRechargeController_1.expirePendingGasRecharges)();
         // Automated Gas Recharge Retry Watcher (Requirement: Automatic delivery & retry)
         try {
             console.log('⚡ [Scheduler] Running Automatic Gas Recharge Retry Watcher...');
             const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-            const pendingTopups = yield prisma.gasTopup.findMany({
+            const pendingTopups = yield prisma_1.default.gasTopup.findMany({
                 where: {
                     status: { in: ['Sent to Meter', 'Failed'] },
                     createdAt: { gte: twoHoursAgo }
@@ -141,7 +149,7 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
                     if (statusResult.success) {
                         if (statusResult.status === 2) {
                             console.log(`[Scheduler] Topup ID: ${topup.id} acknowledged receipt!`);
-                            yield prisma.gasTopup.update({
+                            yield prisma_1.default.gasTopup.update({
                                 where: { id: topup.id },
                                 data: { status: 'Recharge successful' }
                             });
@@ -151,7 +159,7 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
                             console.log(`[Scheduler] Delivery failed. Re-initiating transmission for topup ID: ${topup.id}...`);
                             const retryResult = yield LorawanService.rechargeMeter(topup.gasMeter.meterNumber, topup.amount);
                             if (retryResult.success) {
-                                yield prisma.gasTopup.update({
+                                yield prisma_1.default.gasTopup.update({
                                     where: { id: topup.id },
                                     data: { status: 'Sent to Meter', orderId: `GPRS-${retryResult.orderId}` }
                                 });
@@ -169,7 +177,7 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
                     });
                     if (tokenResult.success) {
                         console.log(`[Scheduler] STS Topup ID: ${topup.id} successfully regenerated and delivered!`);
-                        yield prisma.gasTopup.update({
+                        yield prisma_1.default.gasTopup.update({
                             where: { id: topup.id },
                             data: { status: 'Recharge successful', orderId: tokenResult.token }
                         });
@@ -201,7 +209,7 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
             }
             // Also notify Wholesaler of pending order (WHO-EMAIL-017)
             try {
-                const wholesaler = yield prisma.wholesalerProfile.findUnique({
+                const wholesaler = yield prisma_1.default.wholesalerProfile.findUnique({
                     where: { id: order.wholesalerId },
                     include: { user: true }
                 });
@@ -228,7 +236,7 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
         // Also check and alert on pending credit requests older than 20 minutes
         try {
             const threshold = new Date(new Date().getTime() - 20 * 60000);
-            const pendingCredits = yield prisma.creditRequest.findMany({
+            const pendingCredits = yield prisma_1.default.creditRequest.findMany({
                 where: {
                     status: 'pending',
                     createdAt: { lte: threshold }
@@ -238,7 +246,7 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
                 }
             });
             for (const credit of pendingCredits) {
-                const wholesaler = yield prisma.wholesalerProfile.findFirst({
+                const wholesaler = yield prisma_1.default.wholesalerProfile.findFirst({
                     where: { id: credit.retailerProfile.linkedWholesalerId || 0 },
                     include: { user: true }
                 });
@@ -265,7 +273,7 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
     }
     if (jobName === 'monthly-profit-report') {
         console.log('💰 [Scheduler] Generating Monthly Profit Transfer Reports...');
-        const retailers = yield prisma.retailerProfile.findMany({ include: { user: true } });
+        const retailers = yield prisma_1.default.retailerProfile.findMany({ include: { user: true } });
         for (const retailer of retailers) {
             if (!((_k = retailer.user) === null || _k === void 0 ? void 0 : _k.email))
                 continue;
@@ -280,7 +288,7 @@ const processScheduledTask = (jobName) => __awaiter(void 0, void 0, void 0, func
             }
         }
         console.log('💰 [Scheduler] Generating Wholesaler Monthly Profit Transfer Reports...');
-        const wholesalers = yield prisma.wholesalerProfile.findMany({ include: { user: true } });
+        const wholesalers = yield prisma_1.default.wholesalerProfile.findMany({ include: { user: true } });
         for (const wholesaler of wholesalers) {
             if (!((_l = wholesaler.user) === null || _l === void 0 ? void 0 : _l.email))
                 continue;

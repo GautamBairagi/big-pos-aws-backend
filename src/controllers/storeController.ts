@@ -339,7 +339,7 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
         }
 
         const activeWalletType = selectedWalletType === 'credit_wallet' ? 'credit_wallet' : 'dashboard_wallet';
-        
+
         // Deduct from appropriate wallet instead of card balance
         const targetWallet = await tx.wallet.findFirst({
           where: { consumerId: consumerProfile.id, type: activeWalletType }
@@ -374,7 +374,7 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
         const dbProducts = await tx.product.findMany({
           where: { id: { in: productIds } }
         });
-        const productMap = new Map(dbProducts.map(p => [p.id, p]));
+        const productMap = new Map<number, (typeof dbProducts)[number]>(dbProducts.map(p => [p.id, p]));
 
         for (const item of items) {
           const product = productMap.get(Number(item.productId));
@@ -405,7 +405,7 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
         data: {
           consumerId: consumerProfile.id,
           retailerId: Number(retailerId),
-          totalAmount: total,
+          totalAmount: Number(total),
           status: isMobileMoney ? 'pending_payment' : 'pending',
           paymentMethod: paymentMethod,
           // Store external PalmKash reference or legacy meterId
@@ -413,9 +413,9 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
           notes: isUssdCallback ? JSON.stringify({ retailer_email, gasRewardWalletId: targetRewardId, rewardConsumerId: rewardConsumerId }) : (isMobileMoney ? JSON.stringify({ gasRewardWalletId: targetRewardId, rewardConsumerId: rewardConsumerId }) : null),
           saleItems: {
             create: items && items.length > 0 ? items.map((item: any) => ({
-              productId: item.productId,
-              quantity: item.quantity,
-              price: item.price
+              productId: Number(item.productId),
+              quantity: Number(item.quantity),
+              price: Number(item.price)
             })) : []
           }
         },
@@ -431,7 +431,7 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
         const products = await tx.product.findMany({
           where: { id: { in: productIds } }
         });
-        const productMap = new Map(products.map(p => [p.id, p]));
+        const productMap = new Map<number, (typeof products)[number]>(products.map(p => [p.id, p]));
 
         let totalProfit = 0;
         for (const item of items) {
@@ -534,7 +534,7 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
             where: { id: result.consumerId },
             include: { user: true }
           });
-          
+
           if (rewardConsumer) {
             const allRewards = await prisma.gasReward.findMany({
               where: { consumerId: result.consumerId }
@@ -847,7 +847,7 @@ export const getMyOrders = async (req: AuthRequest, res: Response) => {
 
     // 1. Fetch Sales (Retail Orders) - excluding gas rewards and gas recharges
     const sales = await prisma.sale.findMany({
-      where: { 
+      where: {
         consumerId: consumerProfile.id,
         paymentMethod: { not: 'gas_rewards' },
         // meterId check removed because mobile money orders store their externalRef here.
@@ -871,9 +871,9 @@ export const getMyOrders = async (req: AuthRequest, res: Response) => {
       where: { id: { in: userIds } },
       select: { id: true, phone: true }
     }) : [];
-    const userMap = new Map(users.map(u => [u.id, u]));
+    const userMap = new Map<number, (typeof users)[number]>(users.map(u => [u.id, u]));
 
-    const retailerMap = new Map(retailers.map(r => [
+    const retailerMap = new Map<number, (typeof retailers)[number] & { phone: string }>(retailers.map(r => [
       r.id,
       {
         ...r,
@@ -886,7 +886,7 @@ export const getMyOrders = async (req: AuthRequest, res: Response) => {
     const products = productIds.length > 0 ? await prisma.product.findMany({
       where: { id: { in: productIds } }
     }) : [];
-    const productMap = new Map(products.map(p => [p.id, p]));
+    const productMap = new Map<number, (typeof products)[number]>(products.map(p => [p.id, p]));
 
     // 2. Fetch CustomerOrders (Gas/Other)
     const otherOrders = await prisma.customerOrder.findMany({
@@ -1099,7 +1099,7 @@ export const confirmDelivery = async (req: AuthRequest, res: Response) => {
 
       if (consumer?.user?.phone || consumer?.user?.email) {
         const { emailQueue } = await import('../queues/email.queue');
-        
+
         if (consumer?.user?.phone) {
           await emailQueue.add('order-delivered-sms', {
             to: consumer.user.phone,
@@ -1825,7 +1825,7 @@ export const getCart = async (req: AuthRequest, res: Response) => {
       where: { id: { in: productIds } },
       select: { id: true, name: true, price: true, image: true, stock: true, retailerId: true }
     });
-    const productMap = new Map(products.map((p) => [p.id, p]));
+    const productMap = new Map<number, (typeof products)[number]>(products.map((p) => [p.id, p]));
 
     const items = cartRows
       .map((row) => {

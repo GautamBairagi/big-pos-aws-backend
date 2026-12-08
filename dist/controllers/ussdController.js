@@ -281,7 +281,7 @@ const handleUSSDRequestCore = (req, res) => __awaiter(void 0, void 0, void 0, fu
                     const provider = meter.isGprs ? 'zhongyi' : 'stronpower';
                     const txRef = `GASRCH-${meter.meterType || 'TOKEN'}-${provider}-${Date.now()}`;
                     // Log pending Gas Recharge Transaction
-                    yield prisma_1.default.gasRechargeTransaction.create({
+                    const txRecord = yield prisma_1.default.gasRechargeTransaction.create({
                         data: {
                             customerId: meter.consumerId,
                             meterNumber: meter.meterNumber,
@@ -294,8 +294,10 @@ const handleUSSDRequestCore = (req, res) => __awaiter(void 0, void 0, void 0, fu
                         }
                     });
                     // Initiate MoMo transaction request (STK push)
+                    let pmResult = null;
+                    let pushError = null;
                     try {
-                        yield palmKash_service_1.default.initiatePayment({
+                        pmResult = yield palmKash_service_1.default.initiatePayment({
                             amount: selectedAmount,
                             phoneNumber: targetPhone,
                             referenceId: txRef,
@@ -304,6 +306,18 @@ const handleUSSDRequestCore = (req, res) => __awaiter(void 0, void 0, void 0, fu
                     }
                     catch (e) {
                         console.error('Mobile money push error:', e.message);
+                        pushError = e.message;
+                    }
+                    if (!(pmResult === null || pmResult === void 0 ? void 0 : pmResult.success)) {
+                        const errMsg = (pmResult === null || pmResult === void 0 ? void 0 : pmResult.error) || pushError || 'Mobile money payment initiation failed';
+                        yield prisma_1.default.gasRechargeTransaction.update({
+                            where: { id: txRecord.id },
+                            data: {
+                                status: 'FAILED',
+                                errorMessage: errMsg
+                            }
+                        });
+                        return res.send(`END Mobile Money payment failed: ${errMsg}`);
                     }
                     return res.send('END Mobile Money transaction initiated. Please complete on your phone.');
                 }

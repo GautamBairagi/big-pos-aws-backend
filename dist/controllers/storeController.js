@@ -408,7 +408,7 @@ const createOrder = (req, res) => __awaiter(void 0, void 0, void 0, function* ()
                 data: {
                     consumerId: consumerProfile.id,
                     retailerId: Number(retailerId),
-                    totalAmount: total,
+                    totalAmount: Number(total),
                     status: isMobileMoney ? 'pending_payment' : 'pending',
                     paymentMethod: paymentMethod,
                     // Store external PalmKash reference or legacy meterId
@@ -416,9 +416,9 @@ const createOrder = (req, res) => __awaiter(void 0, void 0, void 0, function* ()
                     notes: isUssdCallback ? JSON.stringify({ retailer_email, gasRewardWalletId: targetRewardId, rewardConsumerId: rewardConsumerId }) : (isMobileMoney ? JSON.stringify({ gasRewardWalletId: targetRewardId, rewardConsumerId: rewardConsumerId }) : null),
                     saleItems: {
                         create: items && items.length > 0 ? items.map((item) => ({
-                            productId: item.productId,
-                            quantity: item.quantity,
-                            price: item.price
+                            productId: Number(item.productId),
+                            quantity: Number(item.quantity),
+                            price: Number(item.price)
                         })) : []
                     }
                 },

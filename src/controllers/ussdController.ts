@@ -256,7 +256,7 @@ export const handleUSSDRequestCore = async (req: Request, res: Response) => {
           const txRef = `GASRCH-${meter.meterType || 'TOKEN'}-${provider}-${Date.now()}`;
 
           // Log pending Gas Recharge Transaction
-          await prisma.gasRechargeTransaction.create({
+          const txRecord = await prisma.gasRechargeTransaction.create({
             data: {
               customerId: meter.consumerId,
               meterNumber: meter.meterNumber,
@@ -270,8 +270,10 @@ export const handleUSSDRequestCore = async (req: Request, res: Response) => {
           });
 
           // Initiate MoMo transaction request (STK push)
+          let pmResult: any = null;
+          let pushError: string | null = null;
           try {
-            await paymentService.initiatePayment({
+            pmResult = await paymentService.initiatePayment({
               amount: selectedAmount,
               phoneNumber: targetPhone,
               referenceId: txRef,
@@ -279,6 +281,19 @@ export const handleUSSDRequestCore = async (req: Request, res: Response) => {
             });
           } catch (e: any) {
             console.error('Mobile money push error:', e.message);
+            pushError = e.message;
+          }
+
+          if (!pmResult?.success) {
+            const errMsg = pmResult?.error || pushError || 'Mobile money payment initiation failed';
+            await prisma.gasRechargeTransaction.update({
+              where: { id: txRecord.id },
+              data: {
+                status: 'FAILED',
+                errorMessage: errMsg
+              }
+            });
+            return res.send(`END Mobile Money payment failed: ${errMsg}`);
           }
 
           return res.send('END Mobile Money transaction initiated. Please complete on your phone.');
